@@ -37,7 +37,6 @@ class DiscoveryAnnouncer:
         self._port = port
         self._base_url = base_url
         self._retry_delays_s = retry_delays_s
-        # Guards the four fields below.
         self._changed = threading.Condition()
         self._stopped = False
         self._pending: str | None = None

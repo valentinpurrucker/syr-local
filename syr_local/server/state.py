@@ -52,7 +52,6 @@ class DeviceState:
             last_read = current.last_read
             new_serial = valid_serial(values.get("getSRN"))
             if known is not None and new_serial and new_serial != known.serial:
-                # Another device took over: nothing of the old one may carry over.
                 known, raw, last_read = None, dict(values), None
             if serial := valid_serial(raw.get("getSRN")):
                 model = raw.get("getCNA") or (known.model if known else None)

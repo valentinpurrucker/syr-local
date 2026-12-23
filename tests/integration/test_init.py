@@ -90,7 +90,6 @@ async def test_device_registry_follows_late_metadata(
     config_entry: MockConfigEntry,
     freezer: FrozenDateTimeFactory,
 ) -> None:
-    """A restarted add-on knows only serial and model until the device polls again."""
     complete = mock_get_state.return_value
     payload = make_payload()
     payload["device"].update(mac=None, firmware=None)
@@ -120,7 +119,6 @@ async def test_device_registry_follows_late_metadata(
     assert device().sw_version == "SLPS 2.0"
     assert device().connections == {(dr.CONNECTION_NETWORK_MAC, "0c:73:eb:50:ce:c9")}
 
-    # The next add-on restart must not erase what is already known.
     mock_get_state.return_value = seeded
     await poll()
     assert device().sw_version == "SLPS 2.0"

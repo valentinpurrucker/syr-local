@@ -58,8 +58,6 @@ class SyrLocalCoordinator(DataUpdateCoordinator[SyrLocalState]):
     @callback
     def _async_register_device(self, serial: str, device: DeviceInfo) -> None:
         """Create or update the registry device; entities only register it once, when added."""
-        # A restarted add-on knows only serial and model until the device polls again,
-        # so a missing field must not erase the registered one.
         dr.async_get(self.hass).async_get_or_create(
             config_entry_id=self.config_entry.entry_id,
             identifiers={(DOMAIN, serial)},

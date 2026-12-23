@@ -1,6 +1,5 @@
 import json
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -14,6 +13,7 @@ class FakeSupervisor(ThreadingHTTPServer):
         self.fail_posts = fail_posts
         self.info_status = info_status
         self.requests: list[tuple[str, str, str | None, dict | None]] = []
+        self.failed = threading.Event()
         self.done = threading.Event()
 
     @property
@@ -42,6 +42,7 @@ class FakeSupervisorHandler(BaseHTTPRequestHandler):
         if self.server.fail_posts > 0:
             self.server.fail_posts -= 1
             self._json(503, {"result": "error", "message": "starting"})
+            self.server.failed.set()
             return
         self._json(200, {"result": "ok", "data": {"uuid": "abc"}})
         self.server.done.set()
@@ -73,13 +74,6 @@ def posts(server):
 
 def announced_serials(server):
     return [body["config"]["serial"] for _, _, _, body in posts(server)]
-
-
-def wait_for_failed_post(server):
-    deadline = time.monotonic() + 5
-    while not posts(server) and time.monotonic() < deadline:
-        time.sleep(0.01)
-    time.sleep(0.1)  # let the announcer enter its retry delay
 
 
 def worker_ended():
@@ -153,7 +147,7 @@ def test_same_serial_can_be_announced_again_after_giving_up(supervisor):
 def test_new_serial_replaces_the_one_waiting_for_retry(supervisor):
     announcer = DiscoveryAnnouncer("token", 8099, base_url=supervisor.url, retry_delays_s=(60,))
     announcer.announce("204033438")
-    wait_for_failed_post(supervisor)
+    assert supervisor.failed.wait(5)
 
     announcer.announce("999")
     assert supervisor.done.wait(5)
@@ -165,7 +159,7 @@ def test_new_serial_replaces_the_one_waiting_for_retry(supervisor):
 def test_stop_ends_retries_and_ignores_later_announcements(supervisor):
     announcer = DiscoveryAnnouncer("token", 8099, base_url=supervisor.url, retry_delays_s=(60,))
     announcer.announce("204033438")
-    wait_for_failed_post(supervisor)
+    assert supervisor.failed.wait(5)
 
     announcer.stop()
     announcer.announce("999")

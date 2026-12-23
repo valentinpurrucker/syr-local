@@ -27,7 +27,6 @@ class Identity:
     model: str | None = None
 
 
-# Converters receive the stripped, non-empty raw value and the device's time zone.
 Converter = Callable[[str, tzinfo], Any]
 
 

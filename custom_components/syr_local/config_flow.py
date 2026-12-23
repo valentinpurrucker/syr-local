@@ -122,7 +122,6 @@ class SyrLocalConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def _async_probe(self, data: dict[str, Any]) -> SyrLocalState:
-        """Fetch the state once; raise if the add-on has not identified a device."""
         client = SyrLocalClient(
             async_get_clientsession(self.hass), data[CONF_HOST], data[CONF_PORT]
         )

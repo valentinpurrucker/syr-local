@@ -53,8 +53,6 @@ class UnsupportedVersionError(InvalidStateError):
 
 
 class NoDeviceError(SyrLocalError):
-    """The add-on has not identified the device yet."""
-
     translation_key = "no_device"
 
 
