@@ -81,6 +81,17 @@ def test_cleared_alarm_is_reported_as_null():
     assert state_document(state.snapshot(), T0, UTC)["values"] == {"alarm": None}
 
 
+@pytest.mark.parametrize("empty", ["", "  "])
+def test_empty_reading_keeps_the_previous_value(empty):
+    state = DeviceState(T0)
+    state.record({**FULL_VALUES, "getALM": "A1", "getSTA": "Salz"}, "10.0.0.2", T0)
+    before = state_document(state.snapshot(), T0, UTC)
+    state.record(dict.fromkeys(FULL_VALUES, empty), "10.0.0.2", T0)
+    after = state_document(state.snapshot(), T0, UTC)
+    assert after["device"] == before["device"]
+    assert after["values"] == {**before["values"], "status": None, "alarm": None}
+
+
 def test_clearing_an_alarm_counts_as_read():
     state = DeviceState(T0, Identity(serial="204033438"))
     state.record({"getALM": "A1"}, "10.0.0.2", T0)
