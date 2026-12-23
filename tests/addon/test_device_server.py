@@ -109,25 +109,15 @@ def test_chunked_body_is_refused(running):
 def test_allowlist_blocks_other_sources(certs, tmp_path):
     (tmp_path / "options.json").write_text(json.dumps({"allowed_device_ips": ["192.168.178.130"]}))
     config = load_config({"SYR_LOCAL_DATA_DIR": str(tmp_path)})
-    running, servers = start_servers(certs, config)
-    try:
+    with start_servers(certs, config) as running:
         assert running.device("POST", BASIC)[0] == 403
         assert running.state.snapshot().request_count == 0
-    finally:
-        for server in servers:
-            server.shutdown()
-            server.server_close()
 
 
 def test_allowlist_permits_listed_network(certs, tmp_path):
     config = Config(data_dir=tmp_path, allowed_device_ips=(ipaddress.ip_network("127.0.0.0/8"),))
-    running, servers = start_servers(certs, config)
-    try:
+    with start_servers(certs, config) as running:
         assert running.device("POST", BASIC)[0] == 200
-    finally:
-        for server in servers:
-            server.shutdown()
-            server.server_close()
 
 
 def test_legacy_rsa_cipher_tls12(running):

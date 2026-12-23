@@ -15,7 +15,7 @@ import re
 from collections.abc import Iterable
 from urllib.parse import parse_qs
 
-from .catalog import KNOWN_GETTERS, ensure_read_only, is_getter_name
+from .catalog import KNOWN_GETTERS, ensure_read_only
 
 FALLBACK_ENCODING = "iso-8859-2"
 MAX_BODY_BYTES = 64 * 1024
@@ -65,7 +65,7 @@ def parse_request_body(raw: bytes) -> dict[str, str]:
 
     values: dict[str, str] = {}
     for name, raw_value in matches:
-        if not is_getter_name(name) or name not in KNOWN_GETTERS:
+        if name not in KNOWN_GETTERS:
             continue
         value = _clean_value(raw_value)
         if len(value) > MAX_VALUE_LENGTH:

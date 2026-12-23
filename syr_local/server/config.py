@@ -11,6 +11,7 @@ from typing import Any
 
 IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
 
+BIND_HOST = "0.0.0.0"
 LOG_LEVELS = ("debug", "info", "warning", "error")
 
 
@@ -25,7 +26,6 @@ class Config:
     allowed_device_ips: tuple[IPNetwork, ...] = ()
     log_level: str = "info"
     log_requests: bool = False
-    bind_host: str = "0.0.0.0"
     device_port: int = 8443
     state_port: int = 8099
 
@@ -51,7 +51,7 @@ def load_config(env: dict[str, str] | None = None) -> Config:
     the container defaults for running outside the Supervisor.
     """
     env = dict(os.environ) if env is None else env
-    data_dir = Path(env.get("SYR_LOCAL_DATA_DIR", "/data"))
+    data_dir = Path(env.get("SYR_LOCAL_DATA_DIR", Config.data_dir))
     options_file = data_dir / "options.json"
     try:
         options = json.loads(options_file.read_text(encoding="utf-8"))
@@ -64,12 +64,12 @@ def load_config(env: dict[str, str] | None = None) -> Config:
 
     return Config(
         data_dir=data_dir,
-        poll_interval=_int_option(options, "poll_interval", 60, 10, 3600),
+        poll_interval=_int_option(options, "poll_interval", Config.poll_interval, 10, 3600),
         allowed_device_ips=_networks(options.get("allowed_device_ips", [])),
-        log_level=_choice(options, "log_level", "info", LOG_LEVELS),
-        log_requests=_bool_option(options, "log_requests", False),
-        device_port=_port(env, "SYR_LOCAL_DEVICE_PORT", 8443),
-        state_port=_port(env, "SYR_LOCAL_STATE_PORT", 8099),
+        log_level=_choice(options, "log_level", Config.log_level, LOG_LEVELS),
+        log_requests=_bool_option(options, "log_requests", Config.log_requests),
+        device_port=_port(env, "SYR_LOCAL_DEVICE_PORT", Config.device_port),
+        state_port=_port(env, "SYR_LOCAL_STATE_PORT", Config.state_port),
     )
 
 

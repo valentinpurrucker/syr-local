@@ -5,6 +5,7 @@ import shutil
 import ssl
 import threading
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,7 +67,8 @@ class Running:
             conn.close()
 
 
-def start_servers(certs: CertPaths, config: Config) -> tuple[Running, list]:
+@contextmanager
+def start_servers(certs: CertPaths, config: Config) -> Iterator[Running]:
     state = DeviceState(datetime(2026, 10, 25, 14, 0, tzinfo=UTC))
     clock = Clock()
     identities: list[Identity] = []
@@ -82,14 +84,15 @@ def start_servers(certs: CertPaths, config: Config) -> tuple[Running, list]:
     servers = [device, api]
     for server in servers:
         threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True).start()
-    running = Running(device.server_address[1], api.server_address[1], state, clock, identities)
-    return running, servers
+    try:
+        yield Running(device.server_address[1], api.server_address[1], state, clock, identities)
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()
 
 
 @pytest.fixture
 def running(certs: CertPaths, tmp_path: Path) -> Iterator[Running]:
-    running, servers = start_servers(certs, Config(data_dir=tmp_path, poll_interval=60))
-    yield running
-    for server in servers:
-        server.shutdown()
-        server.server_close()
+    with start_servers(certs, Config(data_dir=tmp_path, poll_interval=60)) as running:
+        yield running

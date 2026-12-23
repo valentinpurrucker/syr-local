@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .catalog import FULL_GETTERS
 from .certs import ensure_certificates, server_tls_context
-from .config import Config, ConfigError, load_config
+from .config import BIND_HOST, Config, ConfigError, load_config
 from .device_server import DeviceContext, DeviceServer
 from .discovery import DiscoveryAnnouncer
 from .mapping import Identity
@@ -69,8 +69,8 @@ def run(config: Config, stop: threading.Event) -> None:
             request_log=request_log,
         )
         tls = server_tls_context(ensure_certificates(config.cert_dir))
-        device_server = DeviceServer((config.bind_host, config.device_port), context, tls)
-        state_server = StateServer((config.bind_host, config.state_port), state, tz)
+        device_server = DeviceServer((BIND_HOST, config.device_port), context, tls)
+        state_server = StateServer((BIND_HOST, config.state_port), state, tz)
 
         threads = [
             threading.Thread(target=device_server.serve_forever, name="device", daemon=True),
@@ -80,14 +80,14 @@ def run(config: Config, stop: threading.Event) -> None:
             thread.start()
         _LOGGER.info(
             "SYR Local (read-only) listening: device TLS on %s:%s, state API on %s:%s",
-            config.bind_host, config.device_port, config.bind_host, config.state_port,
+            BIND_HOST, config.device_port, BIND_HOST, config.state_port,
         )
         _LOGGER.info(
             "Requesting %d getters at most every %d s; set* and getSIR are refused; "
             "firmware and maintenance requests get 404",
             len(FULL_GETTERS), config.poll_interval,
         )
-        if known := state.identity():
+        if known := state.snapshot().known_identity:
             announcer.announce(known.serial)
 
         stop.wait()

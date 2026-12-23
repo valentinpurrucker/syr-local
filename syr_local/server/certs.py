@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import ssl
 import subprocess
 import tempfile
@@ -28,44 +27,29 @@ CIPHERS = "DEFAULT:@SECLEVEL=1"
 
 @dataclass(frozen=True)
 class CertPaths:
-    ca_cert: Path
-    leaf_cert: Path
-    leaf_key: Path
     chain: Path  # leaf + CA
+    leaf_key: Path
 
 
-def cert_paths(cert_dir: Path) -> CertPaths:
-    return CertPaths(
-        ca_cert=cert_dir / "ca.crt",
-        leaf_cert=cert_dir / "server.crt",
-        leaf_key=cert_dir / "server.key",
-        chain=cert_dir / "chain.crt",
-    )
-
-
-def ensure_certificates(cert_dir: Path, openssl: str = "openssl") -> CertPaths:
+def ensure_certificates(cert_dir: Path) -> CertPaths:
     """Return the certificate paths, generating CA and leaf on first use."""
-    paths = cert_paths(cert_dir)
+    paths = CertPaths(chain=cert_dir / "chain.crt", leaf_key=cert_dir / "server.key")
     if paths.chain.is_file() and paths.leaf_key.is_file():
         return paths
     _LOGGER.info("Generating local CA and certificate in %s", cert_dir)
     cert_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=cert_dir) as tmp_name:
         tmp = Path(tmp_name)
-        _generate(tmp, openssl)
-        for name in ("ca.key", "ca.crt", "server.key", "server.crt", "chain.crt"):
+        _generate(tmp)
+        for name in ("ca.crt", "server.key", "server.crt", "chain.crt"):
             os.replace(tmp / name, cert_dir / name)
-    for key in (cert_dir / "ca.key", paths.leaf_key):
-        key.chmod(0o600)
+    paths.leaf_key.chmod(0o600)
     return paths
 
 
-def _generate(tmp: Path, openssl: str) -> None:
-    if shutil.which(openssl) is None:
-        raise RuntimeError(f"{openssl!r} not found; it is needed to create certificates")
-
+def _generate(tmp: Path) -> None:
     def run(*args: str) -> None:
-        subprocess.run([openssl, *args], cwd=tmp, check=True, capture_output=True)
+        subprocess.run(["openssl", *args], cwd=tmp, check=True, capture_output=True)
 
     days = str(VALIDITY_DAYS)
     run(

@@ -68,10 +68,6 @@ class DeviceState:
             )
             return known if known != current.known_identity else None
 
-    def identity(self) -> Identity | None:
-        with self._lock:
-            return self._snapshot.known_identity
-
     def snapshot(self) -> Snapshot:
         with self._lock:
             return self._snapshot

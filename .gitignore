@@ -1,15 +1,8 @@
 # Secrets / generated TLS material
 server.key
 server.cert
-tls/
 *.pem
 .env
-
-# Dependencies
-node_modules/
-package-lock.json
-bun.lock
-bun.lockb
 
 # Python
 __pycache__/
@@ -22,7 +15,6 @@ venv/
 
 # Logs
 *.log
-requests.log
 
 # Editor / OS
 .DS_Store

@@ -27,7 +27,11 @@ class Identity:
     model: str | None = None
 
 
-def _parse_number(raw: str) -> float | None:
+# Converters receive the stripped, non-empty raw value and the device's time zone.
+Converter = Callable[[str, tzinfo], Any]
+
+
+def _float(raw: str, _tz: tzinfo = UTC) -> float | None:
     try:
         value = float(raw)
     except ValueError:
@@ -37,26 +41,14 @@ def _parse_number(raw: str) -> float | None:
     return value
 
 
-def _parse_int(raw: str) -> int | None:
-    value = _parse_number(raw)
+def _int(raw: str, _tz: tzinfo = UTC) -> int | None:
+    value = _float(raw)
     return int(value) if value is not None and value.is_integer() else None
-
-
-# Converters receive the stripped, non-empty raw value and the device's time zone.
-Converter = Callable[[str, tzinfo], Any]
-
-
-def _int(raw: str, tz: tzinfo) -> int | None:
-    return _parse_int(raw)
-
-
-def _float(raw: str, tz: tzinfo) -> float | None:
-    return _parse_number(raw)
 
 
 def _pressure_bar(raw: str, tz: tzinfo) -> float | None:
     # Reported in 1/10 bar; 255 means "invalid / no sensor".
-    value = _parse_int(raw)
+    value = _int(raw)
     if value is None or value == 255:
         return None
     return value / 10
@@ -74,7 +66,7 @@ def _local_timestamp(raw: str, tz: tzinfo) -> str | None:
     # The device counts seconds of its local wall time, not UTC (documented by
     # alexhass/syr_connect for the same firmware family), so the epoch is read
     # as wall time in `tz` and then converted to UTC. 0 means "never".
-    seconds = _parse_int(raw)
+    seconds = _int(raw)
     if not seconds:
         return None
     try:

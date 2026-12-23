@@ -38,23 +38,18 @@ FULL_GETTERS: tuple[str, ...] = (
 # Only names from this set are kept from incoming device requests. The device
 # answers the getters we asked for, so anything else is noise or an attempt to
 # grow the in-memory map without bound.
-KNOWN_GETTERS: frozenset[str] = frozenset((*BASIC_GETTERS, *FULL_GETTERS))
+KNOWN_GETTERS: frozenset[str] = frozenset(FULL_GETTERS)
 
 
 class UnsafeCommandError(ValueError):
     """Raised when something other than a plain read-only getter would be sent."""
 
 
-def is_getter_name(name: str) -> bool:
-    """Return True if `name` has the shape of a getter (used for incoming values too)."""
-    return READ_ONLY_PATTERN.fullmatch(name) is not None
-
-
 def ensure_read_only(names: Iterable[str]) -> tuple[str, ...]:
     """Return `names` as a tuple, or raise if any name is not a permitted getter."""
     checked = tuple(names)
     for name in checked:
-        if not isinstance(name, str) or not is_getter_name(name):
+        if not isinstance(name, str) or not READ_ONLY_PATTERN.fullmatch(name):
             raise UnsafeCommandError(f"refusing to send non-getter command {name!r}")
         if name in FORBIDDEN:
             raise UnsafeCommandError(f"refusing to send forbidden command {name!r}")

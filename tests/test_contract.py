@@ -1,9 +1,9 @@
 """The add-on and the integration must agree on the state contract."""
 
 import json
+import tomllib
 from datetime import UTC, datetime, timedelta
 
-from server import __version__ as addon_package_version
 from server.mapping import SCHEMA_VERSION, VALUE_KEYS
 from server.state import DeviceState, state_document
 
@@ -19,10 +19,11 @@ def test_schema_version_and_keys_match():
 
 
 def test_versions_match():
+    version = tomllib.loads((REPO / "pyproject.toml").read_text())["project"]["version"]
     manifest = json.loads((REPO / "custom_components/syr_local/manifest.json").read_text())
     config = (REPO / "syr_local/config.yaml").read_text()
-    assert f'version: "{manifest["version"]}"' in config
-    assert addon_package_version == manifest["version"]
+    assert manifest["version"] == version
+    assert f'\nversion: "{version}"\n' in config
 
 
 def test_integration_parses_addon_output():

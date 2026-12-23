@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable
 from datetime import UTC, datetime, tzinfo
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -27,7 +26,7 @@ class StateRequestHandler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path == STATE_PATH:
             server = self.server
-            document = state_document(server.state.snapshot(), server.now(), server.tz)
+            document = state_document(server.state.snapshot(), datetime.now(UTC), server.tz)
             self._send_json(200, document)
         elif path == HEALTH_PATH:
             self._send_json(200, {"status": "ok"})
@@ -56,14 +55,7 @@ class StateRequestHandler(BaseHTTPRequestHandler):
 class StateServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(
-        self,
-        address: tuple[str, int],
-        state: DeviceState,
-        tz: tzinfo,
-        now: Callable[[], datetime] = lambda: datetime.now(UTC),
-    ) -> None:
+    def __init__(self, address: tuple[str, int], state: DeviceState, tz: tzinfo) -> None:
         super().__init__(address, StateRequestHandler)
         self.state = state
         self.tz = tz
-        self.now = now
