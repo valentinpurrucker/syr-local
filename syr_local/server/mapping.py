@@ -23,7 +23,7 @@ _MAC = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
 class Identity:
     """The part of the device identity that is persisted across restarts."""
 
-    serial: str | None = None
+    serial: str
     model: str | None = None
 
 
@@ -112,7 +112,6 @@ VALUE_RULES: tuple[ValueRule, ...] = (
 )
 
 VALUE_KEYS: tuple[str, ...] = tuple(rule.key for rule in VALUE_RULES)
-READING_GETTERS: frozenset[str] = frozenset(rule.getter for rule in VALUE_RULES)
 
 
 def semantic_values(raw: Mapping[str, str], tz: tzinfo = UTC) -> dict[str, Any]:
@@ -132,7 +131,7 @@ def semantic_values(raw: Mapping[str, str], tz: tzinfo = UTC) -> dict[str, Any]:
 
 
 def device_identity(
-    raw: Mapping[str, str], source_ip: str | None, known: Identity
+    raw: Mapping[str, str], source_ip: str | None, known: Identity | None = None
 ) -> dict[str, str | None]:
     """Return the `device` object of the contract. Every key is always present."""
     firmware = " ".join(part for part in (raw.get("getFIR"), raw.get("getVER")) if part)
@@ -141,9 +140,9 @@ def device_identity(
         manufacturer = "SYR"
     mac = raw.get("getMAC", "")
     return {
-        "serial": valid_serial(raw.get("getSRN")) or known.serial,
+        "serial": valid_serial(raw.get("getSRN")) or (known.serial if known else None),
         "manufacturer": manufacturer,
-        "model": raw.get("getCNA") or known.model,
+        "model": raw.get("getCNA") or (known.model if known else None),
         "firmware": firmware or None,
         "type": raw.get("getTYP") or None,
         "mac": mac.lower() if _MAC.fullmatch(mac) else None,
@@ -153,6 +152,6 @@ def device_identity(
 
 def valid_serial(serial: str | None) -> str | None:
     """Return the serial if it is safe to use as an identifier, else None."""
-    if serial and _SERIAL.fullmatch(serial):
+    if isinstance(serial, str) and _SERIAL.fullmatch(serial):
         return serial
     return None

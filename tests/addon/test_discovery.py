@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -70,6 +71,24 @@ def posts(server):
     return [r for r in server.requests if r[0] == "POST"]
 
 
+def announced_serials(server):
+    return [body["config"]["serial"] for _, _, _, body in posts(server)]
+
+
+def wait_for_failed_post(server):
+    deadline = time.monotonic() + 5
+    while not posts(server) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    time.sleep(0.1)  # let the announcer enter its retry delay
+
+
+def worker_ended():
+    workers = [thread for thread in threading.enumerate() if thread.name == "discovery"]
+    for worker in workers:
+        worker.join(2)
+    return not any(worker.is_alive() for worker in workers)
+
+
 def test_announces_hostname_port_serial(supervisor):
     announcer = DiscoveryAnnouncer("token", 8099, base_url=supervisor.url, retry_delays_s=(0.05,))
     announcer.announce("204033438")
@@ -115,3 +134,40 @@ def test_without_token_nothing_is_sent(supervisor):
     announcer.announce("204033438")
     announcer.join(1)
     assert supervisor.requests == []
+
+
+@pytest.mark.parametrize("supervisor", [{"fail_posts": 2}], indirect=True)
+def test_same_serial_can_be_announced_again_after_giving_up(supervisor):
+    announcer = DiscoveryAnnouncer("token", 8099, base_url=supervisor.url, retry_delays_s=(0.01,))
+    announcer.announce("204033438")
+    announcer.join(5)
+    assert len(posts(supervisor)) == 2
+    assert not supervisor.done.is_set()
+
+    announcer.announce("204033438")
+    assert supervisor.done.wait(5)
+    assert announced_serials(supervisor) == ["204033438"] * 3
+
+
+@pytest.mark.parametrize("supervisor", [{"fail_posts": 1}], indirect=True)
+def test_new_serial_replaces_the_one_waiting_for_retry(supervisor):
+    announcer = DiscoveryAnnouncer("token", 8099, base_url=supervisor.url, retry_delays_s=(60,))
+    announcer.announce("204033438")
+    wait_for_failed_post(supervisor)
+
+    announcer.announce("999")
+    assert supervisor.done.wait(5)
+    assert announced_serials(supervisor) == ["204033438", "999"]
+    assert worker_ended()
+
+
+@pytest.mark.parametrize("supervisor", [{"fail_posts": 1}], indirect=True)
+def test_stop_ends_retries_and_ignores_later_announcements(supervisor):
+    announcer = DiscoveryAnnouncer("token", 8099, base_url=supervisor.url, retry_delays_s=(60,))
+    announcer.announce("204033438")
+    wait_for_failed_post(supervisor)
+
+    announcer.stop()
+    announcer.announce("999")
+    assert worker_ended()
+    assert announced_serials(supervisor) == ["204033438"]

@@ -8,6 +8,8 @@ import os
 import signal
 import sys
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -56,45 +58,46 @@ def run(config: Config, stop: threading.Event) -> None:
             save_identity(identity_file, identity)
         except OSError as err:
             _LOGGER.warning("Cannot persist identity: %s", err)
-        if identity.serial:
-            announcer.announce(identity.serial)
+        announcer.announce(identity.serial)
 
-    context = DeviceContext(
-        config=config,
-        state=state,
-        planner=CommandPlanner(config.poll_interval),
-        on_identity=on_identity,
-        request_log=_request_logger(config) if config.log_requests else None,
-    )
-    tls = server_tls_context(ensure_certificates(config.cert_dir))
-    device_server = DeviceServer((config.bind_host, config.device_port), context, tls)
-    state_server = StateServer((config.bind_host, config.state_port), state, tz)
+    with _request_logger(config) as request_log:
+        context = DeviceContext(
+            config=config,
+            state=state,
+            planner=CommandPlanner(config.poll_interval),
+            on_identity=on_identity,
+            request_log=request_log,
+        )
+        tls = server_tls_context(ensure_certificates(config.cert_dir))
+        device_server = DeviceServer((config.bind_host, config.device_port), context, tls)
+        state_server = StateServer((config.bind_host, config.state_port), state, tz)
 
-    threads = [
-        threading.Thread(target=device_server.serve_forever, name="device", daemon=True),
-        threading.Thread(target=state_server.serve_forever, name="state-api", daemon=True),
-    ]
-    for thread in threads:
-        thread.start()
-    _LOGGER.info(
-        "SYR Local (read-only) listening: device TLS on %s:%s, state API on %s:%s",
-        config.bind_host, config.device_port, config.bind_host, config.state_port,
-    )
-    _LOGGER.info(
-        "Requesting %d getters at most every %d s; set* and getSIR are refused; "
-        "firmware and maintenance requests get 404",
-        len(FULL_GETTERS), config.poll_interval,
-    )
-    if known := state.identity().serial:
-        announcer.announce(known)
+        threads = [
+            threading.Thread(target=device_server.serve_forever, name="device", daemon=True),
+            threading.Thread(target=state_server.serve_forever, name="state-api", daemon=True),
+        ]
+        for thread in threads:
+            thread.start()
+        _LOGGER.info(
+            "SYR Local (read-only) listening: device TLS on %s:%s, state API on %s:%s",
+            config.bind_host, config.device_port, config.bind_host, config.state_port,
+        )
+        _LOGGER.info(
+            "Requesting %d getters at most every %d s; set* and getSIR are refused; "
+            "firmware and maintenance requests get 404",
+            len(FULL_GETTERS), config.poll_interval,
+        )
+        if known := state.identity():
+            announcer.announce(known.serial)
 
-    stop.wait()
-    _LOGGER.info("Shutting down")
-    announcer.stop()
-    device_server.shutdown()
-    state_server.shutdown()
-    device_server.server_close()
-    state_server.server_close()
+        stop.wait()
+        _LOGGER.info("Shutting down")
+        announcer.stop()
+        announcer.join(timeout=2)
+        device_server.shutdown()
+        state_server.shutdown()
+        device_server.server_close()
+        state_server.server_close()
 
 
 def _device_timezone() -> tzinfo:
@@ -118,8 +121,12 @@ def _setup_logging(level: str) -> None:
     )
 
 
-def _request_logger(config: Config) -> logging.Logger:
+@contextmanager
+def _request_logger(config: Config) -> Iterator[logging.Logger | None]:
     # Raw bodies contain the serial and MAC; only written when log_requests is on.
+    if not config.log_requests:
+        yield None
+        return
     logger = logging.getLogger("syr_local.requests")
     logger.propagate = False
     logger.setLevel(logging.INFO)
@@ -132,4 +139,8 @@ def _request_logger(config: Config) -> logging.Logger:
     handler.setFormatter(logging.Formatter("%(message)s"))
     logger.addHandler(handler)
     _LOGGER.info("Logging raw device requests to %s", config.data_dir / "requests.log")
-    return logger
+    try:
+        yield logger
+    finally:
+        logger.removeHandler(handler)
+        handler.close()

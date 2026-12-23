@@ -4,7 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from server import __version__ as addon_package_version
-from server.mapping import SCHEMA_VERSION, VALUE_KEYS, Identity
+from server.mapping import SCHEMA_VERSION, VALUE_KEYS
 from server.state import DeviceState, state_document
 
 from tests.addon.fixtures import FULL_VALUES
@@ -27,7 +27,7 @@ def test_versions_match():
 
 def test_integration_parses_addon_output():
     t0 = datetime(2026, 10, 25, 14, 0, tzinfo=UTC)
-    store = DeviceState(t0, Identity())
+    store = DeviceState(t0)
     store.record(FULL_VALUES, "192.168.178.130", t0 + timedelta(seconds=5))
     payload = json.loads(json.dumps(state_document(store.snapshot(), t0 + timedelta(seconds=6), UTC)))
 
@@ -45,7 +45,7 @@ def test_integration_parses_addon_output():
 
 def test_integration_parses_empty_addon_state():
     t0 = datetime(2026, 10, 25, 14, 0, tzinfo=UTC)
-    payload = json.loads(json.dumps(state_document(DeviceState(t0, Identity()).snapshot(), t0, UTC)))
+    payload = json.loads(json.dumps(state_document(DeviceState(t0).snapshot(), t0, UTC)))
     state = models.parse_state(payload)
     assert state.device.serial is None
     assert dict(state.values) == {}

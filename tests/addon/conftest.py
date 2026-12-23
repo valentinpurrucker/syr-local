@@ -67,7 +67,7 @@ class Running:
 
 
 def start_servers(certs: CertPaths, config: Config) -> tuple[Running, list]:
-    state = DeviceState(datetime(2026, 10, 25, 14, 0, tzinfo=UTC), Identity())
+    state = DeviceState(datetime(2026, 10, 25, 14, 0, tzinfo=UTC))
     clock = Clock()
     identities: list[Identity] = []
     context = DeviceContext(

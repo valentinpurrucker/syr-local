@@ -70,7 +70,7 @@ def test_dgw_is_not_used_as_a_value():
 
 
 def test_device_identity():
-    assert device_identity(FULL_VALUES, "192.168.178.130", Identity()) == {
+    assert device_identity(FULL_VALUES, "192.168.178.130") == {
         "serial": "204033438",
         "manufacturer": "SYR",
         "model": "LEXplus10S",
@@ -95,7 +95,7 @@ def test_device_identity_before_contact_uses_persisted_identity():
 
 
 def test_device_identity_rejects_unsafe_serial_and_mac():
-    identity = device_identity({"getSRN": "../../x", "getMAC": "zz"}, "10.0.0.5", Identity())
+    identity = device_identity({"getSRN": "../../x", "getMAC": "zz"}, "10.0.0.5")
     assert identity["serial"] is None
     assert identity["mac"] is None
     assert identity["ip"] == "10.0.0.5"

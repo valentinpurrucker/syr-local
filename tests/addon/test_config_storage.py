@@ -60,7 +60,7 @@ def test_port_overrides(tmp_path):
 
 def test_identity_roundtrip(tmp_path):
     path = tmp_path / "identity.json"
-    assert load_identity(path) == Identity()
+    assert load_identity(path) is None
     save_identity(path, Identity(serial="204033438", model="LEXplus10S"))
     assert load_identity(path) == Identity(serial="204033438", model="LEXplus10S")
     assert json.loads(path.read_text()) == {"serial": "204033438", "model": "LEXplus10S"}
@@ -69,6 +69,18 @@ def test_identity_roundtrip(tmp_path):
 def test_identity_ignores_garbage(tmp_path):
     path = tmp_path / "identity.json"
     path.write_text("{not json")
-    assert load_identity(path) == Identity()
+    assert load_identity(path) is None
     path.write_text(json.dumps({"serial": "../etc", "model": 5}))
-    assert load_identity(path) == Identity()
+    assert load_identity(path) is None
+
+
+@pytest.mark.parametrize("data", [
+    {"model": "LEXplus10S"},
+    {"serial": None, "model": "LEXplus10S"},
+    {"serial": "../etc", "model": "LEXplus10S"},
+    {"serial": 204033438, "model": "LEXplus10S"},
+])
+def test_identity_without_valid_serial_is_not_loaded(tmp_path, data):
+    path = tmp_path / "identity.json"
+    path.write_text(json.dumps(data))
+    assert load_identity(path) is None

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, tzinfo
 from typing import Any
 
 from .mapping import (
-    READING_GETTERS,
     SCHEMA_VERSION,
     Identity,
     device_identity,
@@ -23,7 +22,7 @@ class Snapshot:
     """A consistent copy of the device state at one point in time."""
 
     started_at: datetime
-    known_identity: Identity
+    known_identity: Identity | None = None
     raw: Mapping[str, str] = field(default_factory=dict)
     source_ip: str | None = None
     last_seen: datetime | None = None
@@ -38,7 +37,7 @@ class DeviceState:
     from disk, so discovery can be sent before the device has been seen again.
     """
 
-    def __init__(self, started_at: datetime, known_identity: Identity) -> None:
+    def __init__(self, started_at: datetime, known_identity: Identity | None = None) -> None:
         self._lock = threading.Lock()
         self._snapshot = Snapshot(started_at=started_at, known_identity=known_identity)
 
@@ -48,29 +47,28 @@ class DeviceState:
         """Merge one device request. Return the identity if it changed, else None."""
         with self._lock:
             current = self._snapshot
-            raw = {**current.raw, **values}
             known = current.known_identity
-            changed: Identity | None = None
-            serial = valid_serial(raw.get("getSRN"))
-            if serial:
-                candidate = Identity(serial=serial, model=raw.get("getCNA") or known.model)
-                if candidate != known:
-                    known = changed = candidate
-            reading = any(
-                name in READING_GETTERS and value.strip() for name, value in values.items()
-            )
-            self._snapshot = Snapshot(
-                started_at=current.started_at,
+            raw = {**current.raw, **values}
+            last_read = current.last_read
+            new_serial = valid_serial(values.get("getSRN"))
+            if known is not None and new_serial and new_serial != known.serial:
+                # Another device took over: nothing of the old one may carry over.
+                known, raw, last_read = None, dict(values), None
+            if serial := valid_serial(raw.get("getSRN")):
+                model = raw.get("getCNA") or (known.model if known else None)
+                known = Identity(serial=serial, model=model)
+            self._snapshot = replace(
+                current,
                 known_identity=known,
                 raw=raw,
                 source_ip=source_ip,
                 last_seen=now,
-                last_read=now if reading else current.last_read,
+                last_read=now if semantic_values(values) else last_read,
                 request_count=current.request_count + 1,
             )
-            return changed
+            return known if known != current.known_identity else None
 
-    def identity(self) -> Identity:
+    def identity(self) -> Identity | None:
         with self._lock:
             return self._snapshot.known_identity
 

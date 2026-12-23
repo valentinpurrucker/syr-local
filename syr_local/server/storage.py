@@ -12,21 +12,21 @@ from .mapping import Identity, valid_serial
 _LOGGER = logging.getLogger(__name__)
 
 
-def load_identity(path: Path) -> Identity:
+def load_identity(path: Path) -> Identity | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return Identity()
+        return None
     except (OSError, ValueError) as err:
         _LOGGER.warning("Ignoring unreadable %s: %s", path, err)
-        return Identity()
+        return None
     if not isinstance(data, dict):
-        return Identity()
+        return None
+    serial = valid_serial(data.get("serial"))
+    if serial is None:
+        return None
     model = data.get("model")
-    return Identity(
-        serial=valid_serial(data.get("serial")),
-        model=model if isinstance(model, str) and model else None,
-    )
+    return Identity(serial=serial, model=model if isinstance(model, str) and model else None)
 
 
 def save_identity(path: Path, identity: Identity) -> None:
