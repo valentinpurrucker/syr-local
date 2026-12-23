@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.2
+
+- Integration: register `custom:syr-local-card` as a Lovelace dashboard
+  resource instead of an early page script to prevent intermittent
+  "Configuration error" cards, and remove the resource with the last config
+  entry (YAML-managed resources keep the page script fallback).
+- Integration: tolerate two consecutive failed add-on polls (about 60 s,
+  unavailable on the third) and keep recent readings across add-on restarts
+  until the softener answers again, bounded by the 5-minute offline limit.
+- Add-on: stop empty getter values from erasing prior valid readings (only
+  `status` and `alarm` clear on empty strings).
+- Dashboard card: remember the last known readings per device in browser
+  storage and display them dimmed under the Offline badge while entities are
+  unavailable, without showing stale alarms, status notes, or regeneration
+  animations.
+
 ## 0.2.1
 
 - Add-on: reset cached device state when a new serial takes over, align
