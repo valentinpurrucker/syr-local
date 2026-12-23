@@ -82,10 +82,10 @@ different serial number, or the softener has not been heard from for 5 minutes.
 
 The integration serves and loads a card of its own, so there is nothing extra
 to install (no HACS frontend repository, no dashboard resource). It packs the
-whole device into one card: status (ready, regenerating, alarm, offline), resin
-charge with soft water left, salt with weeks left, current flow, today's water
-use, the last regeneration, an hourly water graph for the last 24 hours and the
-lifetime counters. Tap any value for its history.
+whole device into one card: status (ready, regenerating, alarm, waiting,
+offline), resin charge with soft water left, salt with weeks left, current
+flow, today's water use, the last regeneration, an hourly water graph for the
+last 24 hours and the lifetime counters. Tap any value for its history.
 
 ```yaml
 type: custom:syr-local-card
@@ -121,11 +121,11 @@ redirect and all readings appear in Home Assistant.
 
 Without the physical device:
 
-- 128 add-on and contract tests (`pytest`): tolerant parsing, the read-only
+- 143 add-on and contract tests (`pytest`): tolerant parsing, the read-only
   response builder, routing (basic, full, empty, firmware 404, maintenance
   404), the state contract, certificates, config and discovery against a fake
   Supervisor.
-- 36 integration tests on Home Assistant 2026.10.4 (`pytest-homeassistant-custom-component`):
+- 40 integration tests on Home Assistant 2026.10.4 (`pytest-homeassistant-custom-component`):
   config flow (user, hassio, reconfigure), setup and unload, entities and
   device registry, availability, diagnostics redaction, the API client, the
   German translation and serving the dashboard card.
