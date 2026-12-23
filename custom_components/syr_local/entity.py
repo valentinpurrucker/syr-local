@@ -27,4 +27,4 @@ class SyrLocalEntity(CoordinatorEntity[SyrLocalCoordinator]):
 
     @property
     def available(self) -> bool:
-        return super().available and self.coordinator.device_online
+        return self.coordinator.device_online

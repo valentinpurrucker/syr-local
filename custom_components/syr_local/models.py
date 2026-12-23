@@ -7,7 +7,7 @@ on its own. The value keys must match the add-on's `server/mapping.py`.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from types import MappingProxyType
 from typing import Any, ClassVar
@@ -71,10 +71,10 @@ class DeviceInfo:
 @dataclass(frozen=True)
 class SyrLocalState:
     device: DeviceInfo
-    values: Mapping[str, Any] = field(default_factory=dict)
-    last_seen: datetime | None = None
-    last_read: datetime | None = None
-    request_count: int = 0
+    values: Mapping[str, Any]
+    last_seen: datetime | None
+    last_read: datetime | None
+    request_count: int
 
 
 def parse_state(payload: Any) -> SyrLocalState:

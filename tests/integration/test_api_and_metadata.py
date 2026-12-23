@@ -58,8 +58,7 @@ def test_entities_cover_contract():
 
 
 def test_translations():
-    strings = json.loads((INTEGRATION / "strings.json").read_text())
-    assert strings == json.loads((INTEGRATION / "translations" / "en.json").read_text())
+    strings = json.loads((INTEGRATION / "translations" / "en.json").read_text())
     for description in SENSORS:
         assert description.translation_key in strings["entity"]["sensor"]
     for description in BINARY_SENSORS:

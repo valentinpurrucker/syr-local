@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,8 +17,6 @@ from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from .api import SyrLocalClient
 from .const import DEFAULT_HOST, DEFAULT_PORT, DOMAIN
 from .models import NoDeviceError, SyrLocalError, SyrLocalState
-
-_LOGGER = logging.getLogger(__name__)
 
 CONNECTION_SCHEMA = probatio.Schema(
     {
@@ -136,7 +133,7 @@ class SyrLocalConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 def _connection(user_input: dict[str, Any]) -> dict[str, Any]:
-    return {CONF_HOST: user_input[CONF_HOST].strip(), CONF_PORT: int(user_input[CONF_PORT])}
+    return {CONF_HOST: user_input[CONF_HOST].strip(), CONF_PORT: user_input[CONF_PORT]}
 
 
 def _title(state: SyrLocalState) -> str:
