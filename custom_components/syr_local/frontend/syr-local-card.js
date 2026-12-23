@@ -13,6 +13,7 @@
  */
 
 const DOMAIN = "syr_local";
+const HOUR_MS = 60 * 60 * 1000;
 const STATS_REFRESH_MS = 10 * 60 * 1000;
 const EMPTY_STATES = new Set(["unknown", "unavailable", ""]);
 
@@ -27,16 +28,19 @@ const STRINGS = {
     alarm: "Alarm",
     regenerating: "Regenerating",
     ready: "Ready",
+    waiting: "Waiting",
     resin: "Resin",
     soft_water_left: "{value} soft water left",
     salt: "Salt",
     weeks_left: "≈ {value} weeks left",
+    weeks_left_one: "≈ {value} week left",
     flow: "Flow",
     today: "Today",
     last_regeneration: "Last regen",
     pressure: "Pressure",
     regenerations: "{value} regenerations",
-    total: "{value} m³ total",
+    regenerations_one: "{value} regeneration",
+    total: "{value} total",
     graph_title: "Water per hour, last 24 h",
     editor_device: "Device (optional, defaults to the first SYR Local device)",
     editor_name: "Name (optional)",
@@ -51,16 +55,19 @@ const STRINGS = {
     alarm: "Alarm",
     regenerating: "Regeneration läuft",
     ready: "Bereit",
+    waiting: "Wartet",
     resin: "Harz",
     soft_water_left: "noch {value} Weichwasser",
     salt: "Salz",
     weeks_left: "reicht ≈ {value} Wochen",
+    weeks_left_one: "reicht ≈ {value} Woche",
     flow: "Durchfluss",
     today: "Heute",
     last_regeneration: "Letzte Regen.",
     pressure: "Druck",
     regenerations: "{value} Regenerationen",
-    total: "{value} m³ gesamt",
+    regenerations_one: "{value} Regeneration",
+    total: "{value} gesamt",
     graph_title: "Wasser pro Stunde, letzte 24 h",
     editor_device: "Gerät (optional, sonst das erste SYR-Local-Gerät)",
     editor_name: "Name (optional)",
@@ -85,6 +92,11 @@ function esc(value) {
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
+}
+
+/** Attributes that make an element open an entity's dialog; none without an entity. */
+function action(entityId) {
+  return entityId ? `data-entity="${esc(entityId)}" role="button" tabindex="0"` : "";
 }
 
 /** Map translation keys to entity IDs for one SYR Local device. */
@@ -122,12 +134,13 @@ class SyrLocalCard extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
-    this.shadowRoot.addEventListener("click", (ev) => {
-      const target = ev.target.closest("[data-entity]");
-      if (target?.dataset.entity) this._moreInfo(target.dataset.entity);
+    this.shadowRoot.addEventListener("click", (ev) => this._activate(ev));
+    this.shadowRoot.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") this._activate(ev);
     });
     this._stats = null;
     this._statsFor = null;
+    this._statsReq = 0;
     this._renderKey = null;
   }
 
@@ -143,7 +156,9 @@ class SyrLocalCard extends HTMLElement {
     if (!config || typeof config !== "object") throw new Error("Invalid configuration");
     this._config = { ...DEFAULTS, ...config };
     this._renderKey = null;
+    this._stats = null;
     this._statsFor = null;
+    this._statsReq++;
     this._update();
   }
 
@@ -174,32 +189,51 @@ class SyrLocalCard extends HTMLElement {
     this._device = device;
     this._entities = entities;
 
-    const total = entities.total_water_l;
-    if (total && this._statsFor !== total) {
+    const total = entities.total_water_l ?? null;
+    if (this._statsFor !== total) {
       this._statsFor = total;
+      this._stats = null;
       this._loadStats();
     }
 
     // Only rebuild the DOM when something visible changed (hass updates often).
     const key = JSON.stringify([
       this._config,
-      Object.values(entities).map((id) => this._hass.states[id]?.state),
+      this._language(),
+      this._title(),
+      Object.values(entities).map((id) => {
+        const stateObj = this._hass.states[id];
+        return [id, stateObj?.state, stateObj?.attributes?.unit_of_measurement];
+      }),
       this._stats,
       Math.floor(Date.now() / 60000),
       this._hass.themes?.darkMode,
     ]);
     if (key === this._renderKey) return;
     this._renderKey = key;
+
+    // Rendering replaces the DOM, so hand keyboard focus to the matching new element.
+    const focused = this.shadowRoot.activeElement;
     this._render();
+    if (focused) {
+      [...this.shadowRoot.querySelectorAll("[data-entity]")]
+        .find(
+          (el) =>
+            el.dataset.entity === focused.dataset.entity && el.classList[0] === focused.classList[0],
+        )
+        ?.focus({ preventScroll: true });
+    }
   }
 
   /** Today's water use always; the hourly series only when the graph is shown. */
   async _loadStats() {
+    const req = ++this._statsReq;
     const id = this._entities?.total_water_l;
     if (!this._hass || !id) return;
-    const start = new Date();
-    start.setMinutes(0, 0, 0);
-    start.setHours(start.getHours() - 23);
+    // Recorder hours are UTC hours; local time arithmetic would slip across DST changes.
+    const startMs = Math.floor(Date.now() / HOUR_MS) * HOUR_MS - 23 * HOUR_MS;
+    const unit = this._hass.config?.unit_system?.volume === "gal" ? "gal" : "L";
+    let stats;
     try {
       const [today, hourly] = await Promise.all([
         this._hass.callWS({
@@ -207,33 +241,35 @@ class SyrLocalCard extends HTMLElement {
           statistic_id: id,
           calendar: { period: "day" },
           types: ["change"],
-          units: { volume: "L" },
+          units: { volume: unit },
         }),
         this._config.show_graph
           ? this._hass.callWS({
               type: "recorder/statistics_during_period",
-              start_time: start.toISOString(),
+              start_time: new Date(startMs).toISOString(),
               period: "hour",
               statistic_ids: [id],
               types: ["change"],
-              units: { volume: "L" },
+              units: { volume: unit },
             })
           : null,
       ]);
+      const rows = hourly?.[id] || [];
       let hours = null;
-      if (hourly) {
-        const byHour = new Map((hourly[id] || []).map((row) => [toMillis(row.start), row.change]));
-        hours = [];
-        for (let i = 0; i < 24; i++) {
-          const at = start.getTime() + i * 3600 * 1000;
-          hours.push({ at, liters: Math.max(0, byHour.get(at) ?? 0) });
-        }
+      if (rows.length) {
+        const byHour = new Map(rows.map((row) => [toMillis(row.start), row.change]));
+        hours = Array.from({ length: 24 }, (_, i) => {
+          const at = startMs + i * HOUR_MS;
+          return { at, volume: Math.max(0, byHour.get(at) ?? 0) };
+        });
       }
-      this._stats = { hours, today: today?.change ?? null };
+      stats = { hours, today: today?.change ?? null, unit };
     } catch (_err) {
       // Recorder unavailable or no statistics yet: show "—" and hide the graph quietly.
-      this._stats = null;
+      stats = null;
     }
+    if (req !== this._statsReq) return;
+    this._stats = stats;
     this._renderKey = null;
     this._update();
   }
@@ -268,6 +304,19 @@ class SyrLocalCard extends HTMLElement {
     return localize(this._hass, key, value);
   }
 
+  /** Translate with a count, using the singular text when it displays as 1. */
+  _tCount(key, count) {
+    const rounded = Math.round(count);
+    return this._t(rounded === 1 ? `${key}_one` : key, this._formatNumber(rounded));
+  }
+
+  _activate(ev) {
+    const target = ev.target.closest("[data-entity]");
+    if (!target) return;
+    ev.preventDefault();
+    this._moreInfo(target.dataset.entity);
+  }
+
   _moreInfo(entityId) {
     this.dispatchEvent(
       new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }),
@@ -281,18 +330,30 @@ class SyrLocalCard extends HTMLElement {
   }
 
   _status() {
-    const regen = this._state("regeneration_running");
+    const e = this._entities;
+    const states = Object.values(e)
+      .map((id) => this._hass.states[id]?.state)
+      .filter((state) => state !== undefined);
+    const regen = this._state("regeneration_running")?.state;
     const alarm = this._state("alarm");
-    if (!regen || regen.state === "unavailable") {
-      return { label: this._t("offline"), tone: "off", icon: "mdi:lan-disconnect" };
+    const entity = e.regeneration_running;
+    if (
+      !states.length ||
+      (states.some((state) => state === "unavailable") && states.every((state) => EMPTY_STATES.has(state)))
+    ) {
+      return { label: this._t("offline"), tone: "off", icon: "mdi:lan-disconnect", entity };
     }
     if (alarm && !EMPTY_STATES.has(alarm.state)) {
-      return { label: this._t("alarm"), tone: "error", icon: "mdi:alert" };
+      return { label: this._t("alarm"), tone: "error", icon: "mdi:alert", entity: e.alarm };
     }
-    if (regen.state === "on") {
-      return { label: this._t("regenerating"), tone: "info", icon: "mdi:autorenew", spin: true };
+    if (regen === "on") {
+      return { label: this._t("regenerating"), tone: "info", icon: "mdi:autorenew", spin: true, entity };
     }
-    return { label: this._t("ready"), tone: "ok", icon: "mdi:check-circle" };
+    // Without a regeneration entity, any reported value shows that the device is up.
+    if (regen === "off" || (!regen && states.some((state) => !EMPTY_STATES.has(state)))) {
+      return { label: this._t("ready"), tone: "ok", icon: "mdi:check-circle", entity: entity ?? e.status };
+    }
+    return { label: this._t("waiting"), tone: "off", icon: "mdi:clock-outline", entity };
   }
 
   _render() {
@@ -306,6 +367,9 @@ class SyrLocalCard extends HTMLElement {
     const regenerating = this._state("regeneration_running")?.state === "on";
     const alarm = this._state("alarm");
     const alarmText = alarm && !EMPTY_STATES.has(alarm.state) ? alarm.state : null;
+    const note = this._state("status");
+    const noteText =
+      note && !EMPTY_STATES.has(note.state) && note.state !== alarmText ? note.state : null;
 
     const resin = this._number("resin_percent");
     const weeks = this._number("salt_weeks");
@@ -319,6 +383,10 @@ class SyrLocalCard extends HTMLElement {
       lastRegenDate && !isNaN(lastRegenDate) ? relativeTime(lastRegenDate, this._language()) : "—";
 
     const total = this._number("total_water_l");
+    const totalText =
+      total !== null && this._state("total_water_l")?.attributes?.unit_of_measurement === "L"
+        ? `${this._formatNumber(total / 1000, 1)} m³`
+        : this._format("total_water_l");
     const count = this._number("regeneration_count");
     const today = this._stats?.today;
 
@@ -327,7 +395,7 @@ class SyrLocalCard extends HTMLElement {
       {
         key: "total_water_l",
         label: this._t("today"),
-        value: today === null || today === undefined ? "—" : `${this._formatNumber(today)} L`,
+        value: today === null || today === undefined ? "—" : `${this._formatNumber(today)} ${this._stats.unit}`,
       },
       { key: "last_regeneration", label: this._t("last_regeneration"), value: lastRegenText },
     ];
@@ -338,17 +406,11 @@ class SyrLocalCard extends HTMLElement {
     const footer = [];
     if (count !== null) {
       footer.push(
-        `<span data-entity="${esc(e.regeneration_count)}">${esc(this._t("regenerations", this._formatNumber(count)))}</span>`,
+        `<span ${action(e.regeneration_count)}>${esc(this._tCount("regenerations", count))}</span>`,
       );
     }
     if (total !== null) {
-      footer.push(
-        `<span data-entity="${esc(e.total_water_l)}">${esc(this._t("total", this._formatNumber(total / 1000, 1)))}</span>`,
-      );
-    }
-    const statusText = this._state("status");
-    if (statusText && !EMPTY_STATES.has(statusText.state)) {
-      footer.push(`<span data-entity="${esc(e.status)}">${esc(statusText.state)}</span>`);
+      footer.push(`<span ${action(e.total_water_l)}>${esc(this._t("total", totalText))}</span>`);
     }
 
     this.shadowRoot.innerHTML = `${STYLE}
@@ -356,7 +418,7 @@ class SyrLocalCard extends HTMLElement {
         <div class="header">
           <div class="badge"><ha-icon icon="mdi:water-opacity"></ha-icon></div>
           <div class="title">${esc(this._title())}</div>
-          <div class="pill ${status.tone}" data-entity="${esc(e.regeneration_running ?? "")}">
+          <div class="pill ${status.tone}" ${action(status.entity)}>
             <ha-icon class="${status.spin ? "spin" : ""}" icon="${status.icon}"></ha-icon>
             ${esc(status.label)}
           </div>
@@ -364,33 +426,43 @@ class SyrLocalCard extends HTMLElement {
 
         ${
           alarmText
-            ? `<div class="alarm" data-entity="${esc(e.alarm)}">
+            ? `<div class="alarm" ${action(e.alarm)}>
                  <ha-icon icon="mdi:alert"></ha-icon>${esc(alarmText)}</div>`
+            : ""
+        }
+        ${
+          noteText
+            ? `<div class="status-note" ${action(e.status)}>
+                 <ha-icon icon="mdi:information-outline"></ha-icon>${esc(noteText)}</div>`
             : ""
         }
 
         <div class="tiles">
-          <div class="tile" data-entity="${esc(e.resin_percent ?? "")}">
+          <div class="tile" ${action(e.resin_percent)}>
             <div class="label"><ha-icon icon="mdi:cylinder"></ha-icon>${esc(this._t("resin"))}</div>
             <div class="value">${esc(this._format("resin_percent"))}</div>
             <div class="bar ${regenerating ? "busy" : ""}">
               <div style="width:${resin === null ? 0 : Math.min(100, Math.max(0, resin))}%"></div>
             </div>
-            <div class="sub" data-entity="${esc(e.remaining_capacity_l ?? "")}">
-              ${esc(this._t("soft_water_left", this._format("remaining_capacity_l")))}</div>
+            <div class="sub" ${action(e.remaining_capacity_l)}>
+              ${
+                this._number("remaining_capacity_l") === null
+                  ? "—"
+                  : esc(this._t("soft_water_left", this._format("remaining_capacity_l")))
+              }</div>
           </div>
-          <div class="tile ${saltTone}" data-entity="${esc(e.salt_kg ?? "")}">
+          <div class="tile ${saltTone}" ${action(e.salt_kg)}>
             <div class="label"><ha-icon icon="mdi:shaker-outline"></ha-icon>${esc(this._t("salt"))}</div>
             <div class="value">${esc(this._format("salt_kg"))}</div>
-            <div class="sub" data-entity="${esc(e.salt_weeks ?? "")}">
-              ${weeks === null ? "—" : esc(this._t("weeks_left", this._formatNumber(weeks)))}</div>
+            <div class="sub" ${action(e.salt_weeks)}>
+              ${weeks === null ? "—" : esc(this._tCount("weeks_left", weeks))}</div>
           </div>
         </div>
 
         <div class="stats">
           ${stats
             .map(
-              (s) => `<div class="stat" data-entity="${esc(e[s.key] ?? "")}">
+              (s) => `<div class="stat" ${action(e[s.key])}>
                 <div class="label">${esc(s.label)}</div>
                 <div class="value">${esc(s.value)}</div></div>`,
             )
@@ -399,31 +471,27 @@ class SyrLocalCard extends HTMLElement {
 
         ${this._config.show_graph && this._stats?.hours ? this._graph() : ""}
 
-        ${footer.length ? `<div class="footer">${footer.join("<span class=dot>·</span>")}</div>` : ""}
+        ${footer.length ? `<div class="footer">${footer.join("")}</div>` : ""}
       </ha-card>`;
   }
 
   _graph() {
-    const hours = this._stats.hours;
-    const max = Math.max(...hours.map((h) => h.liters), 1);
-    const sum = hours.reduce((acc, h) => acc + h.liters, 0);
+    const { hours, unit } = this._stats;
+    const max = Math.max(...hours.map((h) => h.volume), 1);
+    const sum = hours.reduce((acc, h) => acc + h.volume, 0);
     const timeFormat = new Intl.DateTimeFormat(this._language(), { hour: "2-digit", minute: "2-digit" });
-    const width = 240;
-    const height = 36;
-    const slot = width / hours.length;
     const bars = hours
-      .map((h, i) => {
-        const barHeight = h.liters > 0 ? Math.max(1.5, (h.liters / max) * height) : 0.75;
-        return `<rect x="${(i * slot + 1).toFixed(2)}" y="${(height - barHeight).toFixed(2)}"
-          width="${(slot - 2).toFixed(2)}" height="${barHeight.toFixed(2)}" rx="1"
-          class="${h.liters > 0 ? "" : "zero"}">
-          <title>${esc(timeFormat.format(h.at))} · ${esc(this._formatNumber(h.liters))} L</title></rect>`;
+      .map((h) => {
+        const tooltip = `${timeFormat.format(h.at)} · ${this._formatNumber(h.volume)} ${unit}`;
+        return h.volume > 0
+          ? `<div style="height:${((h.volume / max) * 100).toFixed(1)}%" title="${esc(tooltip)}"></div>`
+          : `<div class="zero" title="${esc(tooltip)}"></div>`;
       })
       .join("");
-    return `<div class="graph" data-entity="${esc(this._entities.total_water_l)}">
+    return `<div class="graph" ${action(this._entities.total_water_l)}>
         <div class="graph-head"><span>${esc(this._t("graph_title"))}</span>
-          <span>${esc(this._formatNumber(sum))} L</span></div>
-        <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none">${bars}</svg>
+          <span class="sum">${esc(this._formatNumber(sum))} ${unit}</span></div>
+        <div class="bars" aria-hidden="true">${bars}</div>
       </div>`;
   }
 }
@@ -435,21 +503,28 @@ const STYLE = `<style>
     --syr-warning: var(--warning-color, #ffa600);
     --syr-error: var(--error-color, #db4437);
     --syr-tile-background: rgba(127, 127, 127, 0.08);
+    --syr-hover: rgba(127, 127, 127, 0.14);
   }
-  ha-card { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-  [data-entity] { cursor: pointer; }
+  ha-card {
+    padding: 16px; display: flex; flex-direction: column; gap: 12px; container-type: inline-size;
+  }
+  [data-entity] { cursor: pointer; border-radius: 4px; }
+  [data-entity]:focus-visible { outline: 2px solid var(--syr-accent); outline-offset: 2px; }
   ha-icon { --mdc-icon-size: 18px; }
   .empty { color: var(--secondary-text-color); }
 
   .header { display: flex; align-items: center; gap: 12px; }
   .badge {
-    width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+    width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
     color: var(--syr-accent); background: color-mix(in srgb, var(--syr-accent) 18%, transparent);
   }
   .badge ha-icon { --mdc-icon-size: 22px; }
-  .title { flex: 1; font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+  .title {
+    flex: 1; min-width: 0; font-size: 16px; font-weight: 500; color: var(--primary-text-color);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   .pill {
-    display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px;
+    display: flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; flex-shrink: 0;
     font-size: 12px; font-weight: 500; --tone: var(--secondary-text-color);
     color: var(--tone); background: color-mix(in srgb, var(--tone) 15%, transparent);
   }
@@ -460,11 +535,18 @@ const STYLE = `<style>
   .spin { animation: spin 2s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  .alarm {
+  .alarm, .status-note {
     display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px;
+  }
+  .alarm {
     color: var(--syr-error); background: color-mix(in srgb, var(--syr-error) 12%, transparent);
     font-weight: 500;
   }
+  .status-note {
+    font-size: 13px; color: var(--primary-text-color);
+    background: color-mix(in srgb, var(--syr-accent) 10%, transparent);
+  }
+  .status-note ha-icon { color: var(--syr-accent); }
 
   .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .tile {
@@ -489,22 +571,44 @@ const STYLE = `<style>
   }
   @keyframes stripes { to { background-position: 12px 0; } }
 
-  .stats { display: flex; justify-content: space-between; gap: 8px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 8px 10px; }
   .stat { min-width: 0; }
-  .stat .value {
-    font-size: 14px; font-weight: 500; color: var(--primary-text-color);
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  .stat .label, .stat .value {
+    display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   }
+  .stat .value { font-size: 14px; font-weight: 500; color: var(--primary-text-color); }
 
   .graph-head {
-    display: flex; justify-content: space-between; font-size: 12px;
+    display: flex; justify-content: space-between; gap: 8px; font-size: 12px;
     color: var(--secondary-text-color); margin-bottom: 4px;
   }
-  svg { width: 100%; height: 36px; display: block; }
-  rect { fill: var(--syr-accent); }
-  rect.zero { fill: var(--divider-color); }
+  .graph-head .sum { white-space: nowrap; flex-shrink: 0; }
+  .bars { height: 36px; display: flex; align-items: flex-end; gap: 2px; }
+  .bars > div {
+    flex: 1; min-width: 0; min-height: 2px; border-radius: 2px 2px 0 0; background: var(--syr-accent);
+  }
+  .bars > .zero { min-height: 1px; background: var(--divider-color); }
 
-  .footer { font-size: 12px; color: var(--secondary-text-color); display: flex; flex-wrap: wrap; gap: 6px; }
+  .footer { font-size: 12px; color: var(--secondary-text-color); display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
+  @media (hover: hover) {
+    :is(.pill, .alarm, .status-note, .tile)[data-entity]:hover {
+      box-shadow: inset 0 0 0 100vmax var(--syr-hover);
+    }
+    .tile[data-entity]:has(.sub[data-entity]:hover) { box-shadow: none; }
+    .sub[data-entity]:hover { color: var(--primary-text-color); text-decoration: underline; }
+    :is(.stat, .graph, .footer span)[data-entity]:hover {
+      background: var(--syr-hover); box-shadow: 0 0 0 4px var(--syr-hover);
+    }
+    .bars > div:hover { filter: brightness(1.25); }
+  }
+
+  @container (max-width: 280px) {
+    .header { flex-wrap: wrap; row-gap: 8px; }
+    .title { flex-basis: 90px; }
+    .tiles { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
 </style>`;
 
 class SyrLocalCardEditor extends HTMLElement {
@@ -522,34 +626,40 @@ class SyrLocalCardEditor extends HTMLElement {
     if (!this._hass || !this._config) return;
     if (!this._form) {
       this._form = document.createElement("ha-form");
-      this._form.schema = [
-        { name: "device", selector: { device: { filter: { integration: DOMAIN } } } },
-        { name: "name", selector: { text: {} } },
-        {
-          name: "salt_warning_weeks",
-          selector: {
-            number: { min: 1, max: 20, mode: "box", unit_of_measurement: localize(this._hass, "weeks") },
-          },
-        },
-        { name: "show_graph", selector: { boolean: {} } },
-      ];
       this._form.computeLabel = (schema) => localize(this._hass, `editor_${schema.name}`);
       this._form.addEventListener("value-changed", (ev) => {
+        // Cleared fields arrive empty; leave them out so they do not end up in the YAML.
+        const config = Object.fromEntries(
+          Object.entries(ev.detail.value).filter(([, value]) => value != null && value !== ""),
+        );
         this.dispatchEvent(
-          new CustomEvent("config-changed", {
-            detail: { config: ev.detail.value },
-            bubbles: true,
-            composed: true,
-          }),
+          new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }),
         );
       });
       this.appendChild(this._form);
     }
+    if (this._schemaLanguage !== language(this._hass)) {
+      this._schemaLanguage = language(this._hass);
+      this._form.schema = this._schema();
+    }
     this._form.hass = this._hass;
     this._form.data = { ...DEFAULTS, ...this._config };
   }
-}
 
+  _schema() {
+    return [
+      { name: "device", selector: { device: { filter: { integration: DOMAIN } } } },
+      { name: "name", selector: { text: {} } },
+      {
+        name: "salt_warning_weeks",
+        selector: {
+          number: { min: 1, max: 20, mode: "box", unit_of_measurement: localize(this._hass, "weeks") },
+        },
+      },
+      { name: "show_graph", selector: { boolean: {} } },
+    ];
+  }
+}
 
 if (!customElements.get("syr-local-card")) {
   customElements.define("syr-local-card", SyrLocalCard);
