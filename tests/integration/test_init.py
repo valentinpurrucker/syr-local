@@ -84,6 +84,49 @@ async def test_setup_retry_when_addon_unreachable(
     assert config_entry.state is ConfigEntryState.SETUP_RETRY
 
 
+async def test_device_registry_follows_late_metadata(
+    hass: HomeAssistant,
+    mock_get_state: AsyncMock,
+    config_entry: MockConfigEntry,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """A restarted add-on knows only serial and model until the device polls again."""
+    complete = mock_get_state.return_value
+    payload = make_payload()
+    payload["device"].update(mac=None, firmware=None)
+    seeded = parse_state(payload)
+
+    def device() -> dr.DeviceEntry:
+        found = dr.async_get(hass).async_get_device_by_identifier(
+            (DOMAIN, SERIAL), config_entry.entry_id
+        )
+        assert found is not None
+        return found
+
+    async def poll() -> None:
+        freezer.tick(timedelta(seconds=31))
+        async_fire_time_changed(hass)
+        await hass.async_block_till_done()
+
+    mock_get_state.return_value = seeded
+    await setup(hass, config_entry)
+    device_id = device().id
+    assert device().sw_version is None
+    assert device().connections == set()
+
+    mock_get_state.return_value = complete
+    await poll()
+    assert device().id == device_id
+    assert device().sw_version == "SLPS 2.0"
+    assert device().connections == {(dr.CONNECTION_NETWORK_MAC, "0c:73:eb:50:ce:c9")}
+
+    # The next add-on restart must not erase what is already known.
+    mock_get_state.return_value = seeded
+    await poll()
+    assert device().sw_version == "SLPS 2.0"
+    assert device().connections == {(dr.CONNECTION_NETWORK_MAC, "0c:73:eb:50:ce:c9")}
+
+
 async def test_unavailable_when_device_stale(
     hass: HomeAssistant, mock_get_state: AsyncMock, config_entry: MockConfigEntry
 ) -> None:
@@ -150,3 +193,18 @@ async def test_diagnostics_are_redacted(
     assert diagnostics["state"]["values"]["total_water_l"] == 583939
     assert SERIAL not in str(diagnostics)
     assert "0c:73:eb:50:ce:c9" not in str(diagnostics)
+
+
+async def test_diagnostics_when_not_loaded(
+    hass: HomeAssistant, mock_get_state: AsyncMock, config_entry: MockConfigEntry
+) -> None:
+    mock_get_state.side_effect = CannotConnectError("x")
+    await setup(hass, config_entry)
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert await async_get_config_entry_diagnostics(hass, config_entry) == {
+        "entry": {
+            "title": "**REDACTED**",
+            "unique_id": "**REDACTED**",
+            "data": {"host": "local-syr-local", "port": 8099},
+        }
+    }

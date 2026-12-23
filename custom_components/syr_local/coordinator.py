@@ -5,13 +5,15 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.typing import UNDEFINED
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
-from .api import CannotConnectError, SyrLocalClient
+from .api import SyrLocalClient
 from .const import DEVICE_STALE_AFTER, DOMAIN, UPDATE_INTERVAL
-from .models import InvalidStateError, SyrLocalState, UnsupportedVersionError
+from .models import DeviceInfo, SyrLocalError, SyrLocalState
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -38,17 +40,9 @@ class SyrLocalCoordinator(DataUpdateCoordinator[SyrLocalState]):
     async def _async_update_data(self) -> SyrLocalState:
         try:
             state = await self.client.async_get_state()
-        except CannotConnectError as err:
+        except SyrLocalError as err:
             raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="cannot_connect"
-            ) from err
-        except UnsupportedVersionError as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="unsupported_version"
-            ) from err
-        except InvalidStateError as err:
-            raise UpdateFailed(
-                translation_domain=DOMAIN, translation_key="invalid_response"
+                translation_domain=DOMAIN, translation_key=err.translation_key
             ) from err
 
         expected = self.config_entry.unique_id
@@ -57,7 +51,25 @@ class SyrLocalCoordinator(DataUpdateCoordinator[SyrLocalState]):
             raise UpdateFailed(
                 translation_domain=DOMAIN, translation_key="wrong_device"
             )
+        if actual:
+            self._async_register_device(actual, state.device)
         return state
+
+    @callback
+    def _async_register_device(self, serial: str, device: DeviceInfo) -> None:
+        """Create or update the registry device; entities only register it once, when added."""
+        # A restarted add-on knows only serial and model until the device polls again,
+        # so a missing field must not erase the registered one.
+        dr.async_get(self.hass).async_get_or_create(
+            config_entry_id=self.config_entry.entry_id,
+            identifiers={(DOMAIN, serial)},
+            connections={(dr.CONNECTION_NETWORK_MAC, device.mac)} if device.mac else UNDEFINED,
+            manufacturer=device.manufacturer or "SYR",
+            model=device.model or UNDEFINED,
+            name=f"SYR {device.model}" if device.model else "SYR water softener",
+            serial_number=serial,
+            sw_version=device.firmware or UNDEFINED,
+        )
 
     @property
     def device_online(self) -> bool:

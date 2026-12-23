@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from types import MappingProxyType
-from typing import Any
+from typing import Any, ClassVar
 
 SCHEMA_VERSION = 1
 
@@ -37,13 +37,25 @@ VALUE_TYPES: Mapping[str, str] = MappingProxyType(
 class SyrLocalError(Exception):
     """Base error of the SYR Local integration."""
 
+    translation_key: ClassVar[str]
+
 
 class InvalidStateError(SyrLocalError):
     """The add-on returned a payload that does not match the contract."""
 
+    translation_key = "invalid_response"
+
 
 class UnsupportedVersionError(InvalidStateError):
     """The add-on speaks a schema version this integration does not support."""
+
+    translation_key = "unsupported_version"
+
+
+class NoDeviceError(SyrLocalError):
+    """The add-on has not identified the device yet."""
+
+    translation_key = "no_device"
 
 
 @dataclass(frozen=True)

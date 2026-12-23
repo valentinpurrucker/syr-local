@@ -14,6 +14,8 @@ STATE_PATH = "/api/v1/state"
 class CannotConnectError(SyrLocalError):
     """The add-on could not be reached."""
 
+    translation_key = "cannot_connect"
+
 
 def state_url(host: str, port: int) -> URL:
     # URL.build brackets IPv6 literals such as "fd00::1".

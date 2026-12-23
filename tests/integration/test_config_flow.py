@@ -139,6 +139,34 @@ async def test_hassio_cannot_connect(hass: HomeAssistant, mock_get_state: AsyncM
     assert result["reason"] == "cannot_connect"
 
 
+async def test_hassio_unreachable_keeps_configured_address(
+    hass: HomeAssistant, mock_get_state: AsyncMock, config_entry: MockConfigEntry
+) -> None:
+    config_entry.add_to_hass(hass)
+    mock_get_state.side_effect = CannotConnectError("x")
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_HASSIO}, data=discovery(host="a0d7b954-syr-local")
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_connect"
+    assert config_entry.data == USER_INPUT
+
+
+async def test_hassio_other_device_keeps_configured_address(
+    hass: HomeAssistant, mock_get_state: AsyncMock, config_entry: MockConfigEntry
+) -> None:
+    config_entry.add_to_hass(hass)
+    payload = make_payload()
+    payload["device"]["serial"] = "999999999"
+    mock_get_state.return_value = parse_state(payload)
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_HASSIO}, data=discovery(host="a0d7b954-syr-local")
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["description_placeholders"]["serial"] == "999999999"
+    assert config_entry.data == USER_INPUT
+
+
 async def test_reconfigure(
     hass: HomeAssistant, mock_get_state: AsyncMock, config_entry: MockConfigEntry
 ) -> None:
