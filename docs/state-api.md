@@ -61,7 +61,8 @@ publish the port to untrusted networks.
   first full read. Readings are never persisted, so after a restart `values` is
   empty until the softener answers again.
 - `status` and `alarm` are present with `null` when the softener reported an
-  empty string (nothing to report), and absent when never reported.
+  empty string (nothing to report), and absent when never reported. An empty
+  string for any other value keeps the previous reading.
 - Numbers are JSON numbers, booleans are booleans, timestamps are ISO-8601 with
   a UTC offset.
 - `meta.last_seen`: last accepted device request (any of the two endpoints).

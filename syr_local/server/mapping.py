@@ -103,6 +103,9 @@ VALUE_RULES: tuple[ValueRule, ...] = (
 )
 
 VALUE_KEYS: tuple[str, ...] = tuple(rule.key for rule in VALUE_RULES)
+EMPTY_IS_NULL_GETTERS: frozenset[str] = frozenset(
+    rule.getter for rule in VALUE_RULES if rule.empty_is_null
+)
 
 
 def semantic_values(raw: Mapping[str, str], tz: tzinfo = UTC) -> dict[str, Any]:

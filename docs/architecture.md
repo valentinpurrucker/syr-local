@@ -38,7 +38,7 @@ Domain layer (pure, no I/O, unit-tested without a network):
 | `protocol.py` | `parse_request_body(bytes) -> dict[str, str]` (tolerant regex, form field `xml=`, UTF-8 with iso-8859-2 fallback, HTML-unescape, bounds) and `build_response(names) -> str` |
 | `planner.py` | `CommandPlanner`: answers `GetBasicCommands` with the basic getters and `GetAllCommands` with the full catalog at most once per poll interval, otherwise with nothing |
 | `mapping.py` | Raw getter map → `device` identity and semantic `values` (table-driven, one row per value key) |
-| `state.py` | `DeviceState`: thread-safe in-memory store (raw getters, last seen/read, request count) and `state_document()` which renders the versioned JSON contract |
+| `state.py` | `DeviceState`: thread-safe in-memory store (raw getters, last seen/read, request count; an empty value only clears `getSTA` and `getALM`) and `state_document()` which renders the versioned JSON contract |
 
 Infrastructure layer:
 
@@ -78,13 +78,13 @@ differ. Add-on and integration always share one version number.
 | --- | --- |
 | `models.py` | Pure parsing/validation of the state payload into `SyrLocalState` / `DeviceInfo` (no HA imports) |
 | `api.py` | `SyrLocalClient`: aiohttp `GET /api/v1/state`, 10 s timeout, typed errors |
-| `coordinator.py` | `DataUpdateCoordinator[SyrLocalState]`, 30 s; rejects a different serial than the config entry; `device_online` = last seen within 5 min |
+| `coordinator.py` | `DataUpdateCoordinator[SyrLocalState]`, 30 s; rejects a different serial than the config entry; `device_online` = last poll succeeded and last seen within 5 min. Keeps the last readings through two failed connections in a row, and after an add-on restart until the softener answers, but never past those 5 min |
 | `entity.py` | `SyrLocalEntity` base: device registry info, unique ID `{serial}_{key}`, availability |
 | `sensor.py`, `binary_sensor.py` | One description tuple and one generic class per platform |
 | `config_flow.py` | `user`, `hassio` (+ confirm) and `reconfigure` steps |
 | `diagnostics.py` | Redacted state and coordinator status |
-| `frontend.py` | Serves `frontend/syr-local-card.js` at `/syr_local/syr-local-card.js` and adds it to every frontend page load (`async_setup`, once per start; `?v=<content hash>` busts the browser cache whenever the file changes) |
-| `frontend/syr-local-card.js` | `custom:syr-local-card`: one plain web component, no build step. Finds the device's entities by platform and translation key in `hass.entities`, reads `hass.states` only, and fetches hourly water use from the recorder statistics of `total_water_l`. Read-only like the rest |
+| `frontend.py` | Serves `frontend/syr-local-card.js` at `/syr_local/syr-local-card.js` (`async_setup`, once per start) and keeps one dashboard resource for it (`async_setup_entry`; `?v=<content hash>` busts the browser cache whenever the file changes). Removing the last config entry removes the resource. If the resources are managed in YAML, it adds the card to every frontend page load instead |
+| `frontend/syr-local-card.js` | `custom:syr-local-card`: one plain web component, no build step. Finds the device's entities by platform and translation key in `hass.entities`, reads `hass.states` only, and fetches hourly water use from the recorder statistics of `total_water_l`. Remembers the last readings per device in the browser's `localStorage` and shows them dimmed while the entities are unavailable. Read-only like the rest |
 
 Discovery: when the add-on has seen `getSRN`, it sends
 `{"host": <addon hostname>, "port": 8099, "serial": <serial>}` for the service
@@ -100,6 +100,7 @@ enters.
 - **No XML parser.** The device sends literal `\r\n` and `\"` sequences, so a strict
   parser fails anyway. A regex cannot expand entities.
 - **Readings are not persisted.** Only the identity survives a restart (so discovery
-  can be sent at once). After a restart `values` is empty until the device answers.
+  can be sent at once). After a restart `values` is empty until the device answers;
+  the integration keeps its last readings for that time.
 - **No multi-device abstraction.** The catalog and the mapping table are plain data;
   supporting another model means adding a getter tuple and table rows.

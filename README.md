@@ -75,17 +75,20 @@ Full instructions, including rollback and the port 443 conflict, are in
 | Regenerations | count | `getTOR`; diagnostic, disabled by default |
 | Status message, Alarm | text | `getSTA`, `getALM`; diagnostic |
 
-Entities become unavailable when the add-on cannot be reached, it reports a
-different serial number, or the softener has not been heard from for 5 minutes.
+Entities become unavailable when the add-on cannot be reached three times in a
+row (about 90 seconds), it reports a different serial number, or the softener
+has not been heard from for 5 minutes. An add-on restart keeps the last readings
+until the softener answers again, for up to 5 minutes.
 
 ## Dashboard card
 
-The integration serves and loads a card of its own, so there is nothing extra
-to install (no HACS frontend repository, no dashboard resource). It packs the
+The integration serves a card of its own and adds it to the dashboard resources,
+so there is nothing extra to install (no HACS frontend repository). It packs the
 whole device into one card: status (ready, regenerating, alarm, waiting,
 offline), resin charge with soft water left, salt with weeks left, current
 flow, today's water use, the last regeneration, an hourly water graph for the
-last 24 hours and the lifetime counters. Tap any value for its history.
+last 24 hours and the lifetime counters. Tap any value for its history. While
+the softener is offline, the card shows the last known readings dimmed.
 
 ```yaml
 type: custom:syr-local-card
@@ -121,14 +124,16 @@ redirect and all readings appear in Home Assistant.
 
 Without the physical device:
 
-- 143 add-on and contract tests (`pytest`): tolerant parsing, the read-only
+- 145 add-on and contract tests (`pytest`): tolerant parsing, the read-only
   response builder, routing (basic, full, empty, firmware 404, maintenance
   404), the state contract, certificates, config and discovery against a fake
   Supervisor.
-- 40 integration tests on Home Assistant 2026.10.4 (`pytest-homeassistant-custom-component`):
+- 53 integration tests on Home Assistant 2026.10.4 (`pytest-homeassistant-custom-component`):
   config flow (user, hassio, reconfigure), setup and unload, entities and
   device registry, availability, diagnostics redaction, the API client, the
   German translation and serving the dashboard card.
+- 8 dashboard card tests (`node --test`): online, offline, reload, switching
+  devices, recovery and blocked browser storage.
 - The add-on Docker image (`python:3.13-alpine`, OpenSSL 3.5) builds and
   starts. A TLS 1.2 `AES256-SHA` handshake succeeds with `openssl s_client`,
   and the firmware request returns 404.
@@ -141,6 +146,7 @@ and Supervisor discovery on a real Home Assistant OS installation.
 ```sh
 python3 -m pytest tests --ignore=tests/integration      # add-on + contract, stdlib + pytest
 python3.14 -m pytest tests/integration                  # needs pytest-homeassistant-custom-component + home-assistant-frontend
+node --test tests/card/syr-local-card.test.mjs          # dashboard card, no packages needed
 ```
 
 See [docs/architecture.md](docs/architecture.md) before changing code.

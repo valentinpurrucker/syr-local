@@ -11,7 +11,7 @@ from homeassistant.helpers.typing import ConfigType
 from .api import SyrLocalClient
 from .const import DOMAIN
 from .coordinator import SyrLocalConfigEntry, SyrLocalCoordinator
-from .frontend import async_register_card
+from .frontend import async_register_card, async_serve_card, async_unregister_card
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 
@@ -19,13 +19,14 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the dashboard card once per Home Assistant start."""
-    await async_register_card(hass)
+    """Serve the dashboard card once per Home Assistant start."""
+    await async_serve_card(hass)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SyrLocalConfigEntry) -> bool:
     """Set up SYR Local from a config entry."""
+    await async_register_card(hass)
     client = SyrLocalClient(
         async_get_clientsession(hass), entry.data[CONF_HOST], entry.data[CONF_PORT]
     )
@@ -39,3 +40,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: SyrLocalConfigEntry) -> 
 async def async_unload_entry(hass: HomeAssistant, entry: SyrLocalConfigEntry) -> bool:
     """Unload a config entry."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: SyrLocalConfigEntry) -> None:
+    """Remove the dashboard card together with the last config entry."""
+    if not any(
+        other.entry_id != entry.entry_id for other in hass.config_entries.async_entries(DOMAIN)
+    ):
+        await async_unregister_card(hass)

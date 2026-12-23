@@ -15,6 +15,7 @@
 const DOMAIN = "syr_local";
 const HOUR_MS = 60 * 60 * 1000;
 const STATS_REFRESH_MS = 10 * 60 * 1000;
+const STORAGE_PREFIX = "syr-local-card:v1:";
 const EMPTY_STATES = new Set(["unknown", "unavailable", ""]);
 
 const DEFAULTS = { salt_warning_weeks: 3, show_graph: true };
@@ -126,6 +127,26 @@ function relativeTime(date, language) {
   return format.format(0, "minute");
 }
 
+/** Last known readings of a device, so a page opened while it is offline can show them. */
+function loadLastKnown(device) {
+  if (!device) return {};
+  try {
+    const parsed = JSON.parse(localStorage.getItem(STORAGE_PREFIX + device));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? { ...parsed } : {};
+  } catch (_err) {
+    return {};
+  }
+}
+
+function saveLastKnown(device, readings) {
+  if (!device) return;
+  try {
+    localStorage.setItem(STORAGE_PREFIX + device, JSON.stringify(readings));
+  } catch (_err) {
+    // Storage blocked or full: the readings still last until the page is closed.
+  }
+}
+
 function toMillis(value) {
   return typeof value === "number" ? value : Date.parse(value);
 }
@@ -142,6 +163,7 @@ class SyrLocalCard extends HTMLElement {
     this._statsFor = null;
     this._statsReq = 0;
     this._renderKey = null;
+    this._lastKnown = {};
   }
 
   static getStubConfig() {
@@ -186,8 +208,10 @@ class SyrLocalCard extends HTMLElement {
   _update() {
     if (!this._hass || !this._config) return;
     const { device, entities } = findEntities(this._hass, this._config.device);
+    if (device !== this._device) this._lastKnown = loadLastKnown(device);
     this._device = device;
     this._entities = entities;
+    this._rememberReadings();
 
     const total = entities.total_water_l ?? null;
     if (this._statsFor !== total) {
@@ -205,6 +229,7 @@ class SyrLocalCard extends HTMLElement {
         const stateObj = this._hass.states[id];
         return [id, stateObj?.state, stateObj?.attributes?.unit_of_measurement];
       }),
+      this._lastKnown,
       this._stats,
       Math.floor(Date.now() / 60000),
       this._hass.themes?.darkMode,
@@ -279,14 +304,47 @@ class SyrLocalCard extends HTMLElement {
     return id ? this._hass.states[id] : undefined;
   }
 
+  /** Keep valid readings, forget cleared ones, and leave the rest while unavailable. */
+  _rememberReadings() {
+    const readings = { ...this._lastKnown };
+    for (const key of Object.keys(this._entities)) {
+      const stateObj = this._state(key);
+      if (stateObj?.state === "unknown") {
+        delete readings[key];
+      } else if (stateObj && !EMPTY_STATES.has(stateObj.state)) {
+        readings[key] = {
+          state: stateObj.state,
+          formatted: this._formatState(stateObj),
+          unit: stateObj.attributes?.unit_of_measurement ?? null,
+        };
+      }
+    }
+    if (JSON.stringify(readings) === JSON.stringify(this._lastKnown)) return;
+    this._lastKnown = readings;
+    saveLastKnown(this._device, readings);
+  }
+
+  _isStale(key) {
+    return this._state(key)?.state === "unavailable" && Boolean(this._lastKnown[key]);
+  }
+
+  /** The current reading, or the last known one while the entity is unavailable. */
+  _reading(key) {
+    const state = this._state(key)?.state;
+    if (state === undefined || state === "unknown" || state === "") return undefined;
+    return this._lastKnown[key];
+  }
+
   _number(key) {
-    const value = parseFloat(this._state(key)?.state);
+    const value = parseFloat(this._reading(key)?.state);
     return Number.isFinite(value) ? value : null;
   }
 
   _format(key) {
-    const stateObj = this._state(key);
-    if (!stateObj || EMPTY_STATES.has(stateObj.state)) return "—";
+    return this._reading(key)?.formatted ?? "—";
+  }
+
+  _formatState(stateObj) {
     return this._hass.formatEntityState
       ? this._hass.formatEntityState(stateObj)
       : `${stateObj.state} ${stateObj.attributes.unit_of_measurement ?? ""}`.trim();
@@ -376,41 +434,55 @@ class SyrLocalCard extends HTMLElement {
     const warn = this._config.salt_warning_weeks;
     const saltTone = weeks === null ? "" : weeks <= 1 ? "error" : weeks <= warn ? "warning" : "";
 
-    const lastRegen = this._state("last_regeneration");
-    const lastRegenDate =
-      lastRegen && !EMPTY_STATES.has(lastRegen.state) ? new Date(lastRegen.state) : null;
+    const lastRegen = this._reading("last_regeneration");
+    const lastRegenDate = lastRegen ? new Date(lastRegen.state) : null;
     const lastRegenText =
       lastRegenDate && !isNaN(lastRegenDate) ? relativeTime(lastRegenDate, this._language()) : "—";
 
     const total = this._number("total_water_l");
     const totalText =
-      total !== null && this._state("total_water_l")?.attributes?.unit_of_measurement === "L"
+      total !== null && this._reading("total_water_l").unit === "L"
         ? `${this._formatNumber(total / 1000, 1)} m³`
         : this._format("total_water_l");
     const count = this._number("regeneration_count");
     const today = this._stats?.today;
+    const stale = (key) => (this._isStale(key) ? "stale" : "");
 
     const stats = [
-      { key: "flow_lph", label: this._t("flow"), value: this._format("flow_lph") },
+      { key: "flow_lph", label: this._t("flow"), value: this._format("flow_lph"), dim: stale("flow_lph") },
       {
         key: "total_water_l",
         label: this._t("today"),
         value: today === null || today === undefined ? "—" : `${this._formatNumber(today)} ${this._stats.unit}`,
       },
-      { key: "last_regeneration", label: this._t("last_regeneration"), value: lastRegenText },
+      {
+        key: "last_regeneration",
+        label: this._t("last_regeneration"),
+        value: lastRegenText,
+        dim: stale("last_regeneration"),
+      },
     ];
     if (this._number("pressure_bar") !== null) {
-      stats.push({ key: "pressure_bar", label: this._t("pressure"), value: this._format("pressure_bar") });
+      stats.push({
+        key: "pressure_bar",
+        label: this._t("pressure"),
+        value: this._format("pressure_bar"),
+        dim: stale("pressure_bar"),
+      });
     }
 
     const footer = [];
     if (count !== null) {
       footer.push(
-        `<span ${action(e.regeneration_count)}>${esc(this._tCount("regenerations", count))}</span>`,
+        `<span class="count ${stale("regeneration_count")}" ${action(e.regeneration_count)}>
+          ${esc(this._tCount("regenerations", count))}</span>`,
       );
     }
     if (total !== null) {
-      footer.push(`<span ${action(e.total_water_l)}>${esc(this._t("total", totalText))}</span>`);
+      footer.push(
+        `<span class="total ${stale("total_water_l")}" ${action(e.total_water_l)}>
+          ${esc(this._t("total", totalText))}</span>`,
+      );
     }
 
     this.shadowRoot.innerHTML = `${STYLE}
@@ -440,11 +512,11 @@ class SyrLocalCard extends HTMLElement {
         <div class="tiles">
           <div class="tile" ${action(e.resin_percent)}>
             <div class="label"><ha-icon icon="mdi:cylinder"></ha-icon>${esc(this._t("resin"))}</div>
-            <div class="value">${esc(this._format("resin_percent"))}</div>
-            <div class="bar ${regenerating ? "busy" : ""}">
+            <div class="value ${stale("resin_percent")}">${esc(this._format("resin_percent"))}</div>
+            <div class="bar ${regenerating ? "busy" : stale("resin_percent")}">
               <div style="width:${resin === null ? 0 : Math.min(100, Math.max(0, resin))}%"></div>
             </div>
-            <div class="sub" ${action(e.remaining_capacity_l)}>
+            <div class="sub ${stale("remaining_capacity_l")}" ${action(e.remaining_capacity_l)}>
               ${
                 this._number("remaining_capacity_l") === null
                   ? "—"
@@ -453,8 +525,8 @@ class SyrLocalCard extends HTMLElement {
           </div>
           <div class="tile ${saltTone}" ${action(e.salt_kg)}>
             <div class="label"><ha-icon icon="mdi:shaker-outline"></ha-icon>${esc(this._t("salt"))}</div>
-            <div class="value">${esc(this._format("salt_kg"))}</div>
-            <div class="sub" ${action(e.salt_weeks)}>
+            <div class="value ${stale("salt_kg")}">${esc(this._format("salt_kg"))}</div>
+            <div class="sub ${stale("salt_weeks")}" ${action(e.salt_weeks)}>
               ${weeks === null ? "—" : esc(this._tCount("weeks_left", weeks))}</div>
           </div>
         </div>
@@ -464,7 +536,7 @@ class SyrLocalCard extends HTMLElement {
             .map(
               (s) => `<div class="stat" ${action(e[s.key])}>
                 <div class="label">${esc(s.label)}</div>
-                <div class="value">${esc(s.value)}</div></div>`,
+                <div class="value ${s.dim ?? ""}">${esc(s.value)}</div></div>`,
             )
             .join("")}
         </div>
@@ -512,6 +584,7 @@ const STYLE = `<style>
   [data-entity]:focus-visible { outline: 2px solid var(--syr-accent); outline-offset: 2px; }
   ha-icon { --mdc-icon-size: 18px; }
   .empty { color: var(--secondary-text-color); }
+  .stale { opacity: 0.62; }
 
   .header { display: flex; align-items: center; gap: 12px; }
   .badge {

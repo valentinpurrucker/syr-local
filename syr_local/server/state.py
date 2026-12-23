@@ -9,6 +9,7 @@ from datetime import datetime, tzinfo
 from typing import Any
 
 from .mapping import (
+    EMPTY_IS_NULL_GETTERS,
     SCHEMA_VERSION,
     Identity,
     device_identity,
@@ -48,7 +49,15 @@ class DeviceState:
         with self._lock:
             current = self._snapshot
             known = current.known_identity
-            raw = {**current.raw, **values}
+            # An empty value only means "cleared" for status and alarm.
+            raw = {
+                **current.raw,
+                **{
+                    getter: value
+                    for getter, value in values.items()
+                    if value.strip() or getter in EMPTY_IS_NULL_GETTERS
+                },
+            }
             last_read = current.last_read
             new_serial = valid_serial(values.get("getSRN"))
             if known is not None and new_serial and new_serial != known.serial:
